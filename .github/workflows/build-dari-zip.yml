@@ -35,7 +35,7 @@ jobs:
           Expand-Archive -Path $z.FullName -DestinationPath app
           Write-Host "Diekstrak: $($z.Name) -> app/"
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
