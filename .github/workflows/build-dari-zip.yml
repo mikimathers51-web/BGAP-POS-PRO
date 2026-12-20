@@ -107,8 +107,8 @@ jobs:
         run: |
           for i in 1 2 3; do
             flutter build ${{ matrix.target }} --release --obfuscate --split-debug-info=build/symbols ${{ matrix.platform == 'android' && '--split-per-abi' || '' }} && exit 0
-            echo "Percobaan $i gagal, ulangi dalam 45 detik..."
-            sleep 45
+            echo "Percobaan $i gagal, ulangi dalam 120 detik..."
+            sleep 120
           done
           exit 1
 
