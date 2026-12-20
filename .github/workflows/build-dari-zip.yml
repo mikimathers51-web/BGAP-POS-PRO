@@ -12,7 +12,7 @@ jobs:
           - os: ubuntu-latest
             target: apk
             platform: android
-            out: build/app/outputs/flutter-apk/*-release.apk
+            out: build/app/outputs/flutter-apk/app-release.apk
           - os: windows-2022
             target: windows
             platform: windows
@@ -106,7 +106,7 @@ jobs:
         shell: bash
         run: |
           for i in 1 2 3; do
-            flutter build ${{ matrix.target }} --release --obfuscate --split-debug-info=build/symbols ${{ matrix.platform == 'android' && '--split-per-abi' || '' }} && exit 0
+            flutter build ${{ matrix.target }} --release --obfuscate --split-debug-info=build/symbols && exit 0
             echo "Percobaan $i gagal, ulangi dalam 120 detik..."
             sleep 120
           done
