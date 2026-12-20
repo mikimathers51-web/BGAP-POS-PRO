@@ -1,0 +1,118 @@
+name: Build dari ZIP
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: apk
+            platform: android
+            out: build/app/outputs/flutter-apk/*-release.apk
+          - os: windows-2022
+            target: windows
+            platform: windows
+            out: build/windows/x64/runner/Release
+
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: app
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ekstrak ZIP
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          $z = Get-ChildItem -Path . -Filter *.zip | Select-Object -First 1
+          if (-not $z) { throw 'File .zip tidak ditemukan di root repo' }
+          Expand-Archive -Path $z.FullName -DestinationPath app
+          Write-Host "Diekstrak: $($z.Name) -> app/"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.19.6"
+
+      - name: Install libsqlite3 (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+
+      - name: Flutter create platform folders
+        run: flutter create . --platforms=${{ matrix.platform }} --org id.bgap --project-name bgap_pos
+
+      - name: Hapus widget_test bawaan
+        run: rm -f test/widget_test.dart
+        shell: bash
+
+      - name: Fix Android SDK versions (Flutter 3.19.6 + aapt2)
+        if: matrix.platform == 'android'
+        run: |
+          # minSdk 21
+          sed -i 's/flutter.minSdkVersion/21/' android/app/build.gradle
+
+          # Paksa compileSdk & targetSdk 34 agar cocok dengan aapt2 Flutter 3.19.6
+          # (sqlite3_flutter_libs baru memaksa 35 → aapt2 lama gagal baca android.jar)
+          sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 34/' android/app/build.gradle
+          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 34/' android/app/build.gradle || true
+          sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 34/' android/app/build.gradle || true
+          sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 34/' android/app/build.gradle || true
+
+          echo "=== android/app/build.gradle (SDK) ==="
+          grep -n -E 'minSdk|compileSdk|targetSdk' android/app/build.gradle || true
+
+      - name: Izin kamera, internet & Bluetooth Android (scan, cetak LAN, label Bluetooth)
+        if: matrix.platform == 'android'
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'android.permission.INTERNET' "$M"; then
+            sed -i '0,/<manifest[^>]*>/s//&\n    <uses-permission android:name="android.permission.INTERNET"\/>/' "$M"
+          fi
+          for P in BLUETOOTH_CONNECT BLUETOOTH_SCAN; do
+            if ! grep -q "android.permission.$P" "$M"; then
+              sed -i "0,/<manifest[^>]*>/s//&\n    <uses-permission android:name=\"android.permission.$P\"\/>/" "$M"
+            fi
+          done
+          if ! grep -q 'android.permission.BLUETOOTH"' "$M"; then
+            sed -i '0,/<manifest[^>]*>/s//&\n    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"\/>\n    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"\/>/' "$M"
+          fi
+          if ! grep -q 'android.permission.CAMERA' "$M"; then
+            sed -i '0,/<manifest[^>]*>/s//&\n    <uses-permission android:name="android.permission.CAMERA"\/>\n    <uses-feature android:name="android.hardware.camera" android:required="false"\/>/' "$M"
+          fi
+          head -8 "$M"
+
+      - run: flutter pub get
+
+      - name: Terapkan nama & ikon BGAP POS PRO
+        shell: bash
+        run: bash tool/apply_branding.sh
+
+      - name: Test
+        if: runner.os == 'Linux'
+        run: flutter test
+
+      - name: Build (retry jika unduhan gagal)
+        shell: bash
+        run: |
+          for i in 1 2 3; do
+            flutter build ${{ matrix.target }} --release --obfuscate --split-debug-info=build/symbols ${{ matrix.platform == 'android' && '--split-per-abi' || '' }} && exit 0
+            echo "Percobaan $i gagal, ulangi dalam 45 detik..."
+            sleep 45
+          done
+          exit 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BGAP-POS-${{ matrix.platform }}
+          path: app/${{ matrix.out }}
